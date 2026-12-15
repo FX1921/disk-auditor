@@ -84,5 +84,9 @@ Python 3.10+, standard library only.
 
 ## License
 
-GPL-3.0 (copyleft: derivatives must stay open source under the same
-license). Copyright (C) 2026 FX1921. See LICENSE.
+GPL-3.0 with an Additional Non-Commercial Term (copyleft: derivatives
+must stay open source under the same license; personal non-commercial
+use only — commercial use is prohibited without prior written
+permission from FX1921, who reserves the right to pursue infringement
+and recovery of unauthorized commercial profits).
+Copyright (C) 2026 FX1921. See LICENSE.

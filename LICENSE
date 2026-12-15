@@ -1,6 +1,37 @@
 disk-auditor
 Copyright (C) 2026 FX1921
 
+ADDITIONAL NON-COMMERCIAL TERM / 非商用附加条款
+--------------------------------------------------
+Personal, non-commercial use is permitted. Commercial use is prohibited
+without prior written permission from the copyright holder, FX1921.
+"Commercial use" includes, without limitation, selling, renting, or
+licensing this software or a derivative; offering it (or a derivative)
+as a paid product or paid/hosted service; bundling it with a commercial
+product or service; and using it in or for a business, trade, or other
+revenue-generating activity.
+
+个人非商用使用可以；未经版权持有人 FX1921 事先书面许可，禁止商用。
+“商用”包括但不限于：出售、出租或再许可本软件或其衍生作品；将本软件或
+其衍生作品作为付费产品、付费/托管服务提供；与商业产品或服务捆绑；以及
+在企业、经营或其他创收活动中使用。
+
+Modified versions and derivative works must remain open source under the
+same license terms and be made available to the community in accordance
+with the GNU General Public License below. The copyright holder reserves
+all rights to pursue copyright infringement and, to the extent permitted
+by applicable law, recovery of profits or other gains obtained from
+unauthorized commercial use.
+
+修改版和衍生作品必须按相同许可条款保持开源，并依照下方 GNU 通用公共
+许可证向社区提供源代码。版权持有人保留追究侵犯版权责任的全部权利，并
+在适用法律允许的范围内，保留追索未经许可商用所获利润或其他收益的权利。
+
+Where this Additional Non-Commercial Term conflicts with the GNU General
+Public License text below, this Additional Term prevails for this project.
+如本非商用附加条款与下方 GNU 通用公共许可证文本冲突，以本附加条款为准。
+
+
 This program is free software: you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation, either version 3 of the License, or
