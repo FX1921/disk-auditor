@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+files.csv
+summary.json
+report.md
+disk-audit/
