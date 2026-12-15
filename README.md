@@ -84,4 +84,5 @@ Python 3.10+, standard library only.
 
 ## License
 
-MIT
+GPL-3.0 (copyleft: derivatives must stay open source under the same
+license). Copyright (C) 2026 FX1921. See LICENSE.
