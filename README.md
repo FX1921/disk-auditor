@@ -1,4 +1,4 @@
-# disk-audit-tool
+# disk-auditor
 
 Read-only whole-disk audit for Windows (also runs on Linux/macOS paths).
 It scans every file, classifies importance, and produces a report so a human
@@ -13,6 +13,24 @@ scanned files** — deletion is a separate, human-approved step.
   files (default ≥ 100 MB), to spot duplicates without reading everything.
 - `full` — full SHA-256 of every non-sensitive file for exact duplicate
   detection. Slowest.
+
+## Drive health (SMART)
+
+`--health` reads drive health on Windows via `Get-PhysicalDisk` +
+`Get-StorageReliabilityCounter`: health status, temperature (and limit),
+wear percent, power-on hours, start/stop cycles, read/write error counters,
+and max read/write/flush latencies. It writes `health.md` + `health.json`
+with a plain-language verdict (OK / WARNING / CRITICAL).
+
+```powershell
+python disk_audit.py --health --out-dir D:\disk-audit\health
+python disk_audit.py C:\ D:\ --mode quick --health --out-dir D:\disk-audit\quick
+```
+
+Notes: some NVMe drives do not expose power-on hours / cycle / error
+counters through the Windows API — those fields report as not exposed
+(never as 0); use the vendor tool or smartctl for the raw SMART log.
+Serial numbers are deliberately not collected. Read-only, like the rest.
 
 ## Safety invariants
 

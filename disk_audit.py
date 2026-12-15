@@ -14,7 +14,7 @@ Safety invariants:
     so junctioned-to-D folders are not double-counted on C.
   - Output is a report only. Deletion requires a separate, user-approved step.
 """
-import argparse, csv, hashlib, json, os, sys, time
+import argparse, csv, hashlib, json, os, platform, subprocess, sys, time
 from collections import defaultdict
 from pathlib import Path
 
@@ -149,13 +149,158 @@ def scan(roots, mode, deep_min_mb):
     return rows, dups, errors
 
 
+HEALTH_PS = r"""
+$disks = @(Get-PhysicalDisk | ForEach-Object {
+  $rc = $null
+  try { $rc = $_ | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}
+  [ordered]@{
+    friendly_name = $_.FriendlyName
+    media_type = [string]$_.MediaType
+    bus_type = [string]$_.BusType
+    health_status = [string]$_.HealthStatus
+    operational_status = [string]$_.OperationalStatus
+    size_bytes = [int64]$_.Size
+    firmware_version = $_.FirmwareVersion
+    temperature_c = if ($rc) { $rc.Temperature } else { $null }
+    temperature_max_c = if ($rc) { $rc.TemperatureMax } else { $null }
+    wear_percent = if ($rc) { $rc.Wear } else { $null }
+    power_on_hours = if ($rc) { $rc.PowerOnHours } else { $null }
+    start_stop_cycles = if ($rc) { $rc.StartStopCycleCount } else { $null }
+    load_unload_cycles = if ($rc) { $rc.LoadUnloadCycleCount } else { $null }
+    read_errors_total = if ($rc) { $rc.ReadErrorsTotal } else { $null }
+    read_errors_uncorrected = if ($rc) { $rc.ReadErrorsUncorrected } else { $null }
+    write_errors_total = if ($rc) { $rc.WriteErrorsTotal } else { $null }
+    write_errors_uncorrected = if ($rc) { $rc.WriteErrorsUncorrected } else { $null }
+    read_latency_max_ms = if ($rc) { $rc.ReadLatencyMax } else { $null }
+    write_latency_max_ms = if ($rc) { $rc.WriteLatencyMax } else { $null }
+    flush_latency_max_ms = if ($rc) { $rc.FlushLatencyMax } else { $null }
+    manufacture_date = if ($rc) { [string]$rc.ManufactureDate } else { $null }
+  }
+})
+ConvertTo-Json -InputObject $disks -Depth 3
+"""
+
+
+def assess_health(d):
+    """Plain-language verdict. Missing counters are 'not exposed', never 0."""
+    notes, level = [], "OK"
+    hs = (d.get("health_status") or "").lower()
+    if hs and hs != "healthy":
+        level = "WARNING" if hs == "warning" else "CRITICAL"
+        notes.append(f"Windows HealthStatus = {d.get('health_status')}")
+    temp, tmax = d.get("temperature_c"), d.get("temperature_max_c")
+    if temp is not None:
+        if tmax and temp >= tmax - 5:
+            level = "CRITICAL"; notes.append(f"温度 {temp}°C 接近上限 {tmax}°C")
+        elif temp >= 70:
+            level = max(level, "WARNING", key=["OK", "WARNING", "CRITICAL"].index)
+            notes.append(f"温度偏高 {temp}°C")
+        else:
+            notes.append(f"温度 {temp}°C 正常")
+    wear = d.get("wear_percent")
+    if wear is not None:
+        if wear >= 90:
+            level = "CRITICAL"; notes.append(f"磨损 {wear}%，寿命将尽，尽快备份换盘")
+        elif wear >= 70:
+            level = max(level, "WARNING", key=["OK", "WARNING", "CRITICAL"].index)
+            notes.append(f"磨损 {wear}%，注意备份")
+        else:
+            notes.append(f"磨损 {wear}%，寿命充足")
+    for k, label in (("read_errors_uncorrected", "读不可纠正错误"),
+                     ("write_errors_uncorrected", "写不可纠正错误")):
+        if d.get(k):
+            level = "CRITICAL"; notes.append(f"{label} {d[k]} 次")
+    missing = [k for k in ("power_on_hours", "start_stop_cycles",
+                           "read_errors_total", "write_errors_total")
+               if d.get(k) is None]
+    if missing:
+        notes.append("Windows 接口未暴露: " + ", ".join(missing) +
+                     "（NVMe 常见，需厂商工具/smartctl 读 SMART 日志）")
+    return level, notes
+
+
+def health_check():
+    """Read-only drive health. Windows: Get-PhysicalDisk +
+    Get-StorageReliabilityCounter (temperature, wear, power-on hours,
+    start/stop cycles, error counters, max latencies). Serial numbers are
+    deliberately not collected. Other OSes: report unsupported."""
+    if platform.system() != "Windows":
+        return {"supported": False,
+                "reason": "health check currently Windows-only "
+                          "(Get-PhysicalDisk); use smartctl on Linux/macOS",
+                "disks": []}
+    p = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", HEALTH_PS],
+        capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        return {"supported": True, "error": p.stderr.strip()[-500:], "disks": []}
+    disks = json.loads(p.stdout or "[]")
+    if isinstance(disks, dict):
+        disks = [disks]
+    for d in disks:
+        d["verdict"], d["notes"] = assess_health(d)
+    return {"supported": True, "source": "Get-PhysicalDisk + "
+            "Get-StorageReliabilityCounter", "disks": disks}
+
+
+def write_health(out: Path):
+    result = health_check()
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "health.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    lines = ["# 硬盘健康报告（只读 SMART/可靠性计数器）", ""]
+    if not result.get("supported"):
+        lines.append(result.get("reason", "unsupported"))
+    if result.get("error"):
+        lines.append("读取失败: " + result["error"])
+    for d in result.get("disks", []):
+        size_gb = (d.get("size_bytes") or 0) / 1024**3
+        d = {k: ("未暴露" if v is None else v) for k, v in d.items()}
+        lines += [f"## {d.get('friendly_name')} [{d.get('verdict')}]", "",
+                  f"- 类型: {d.get('media_type')} / {d.get('bus_type')}，"
+                  f"{size_gb:.1f} GB，固件 {d.get('firmware_version')}",
+                  f"- Windows 健康状态: {d.get('health_status')} / "
+                  f"{d.get('operational_status')}",
+                  f"- 温度: {d.get('temperature_c')}°C"
+                  f"（上限 {d.get('temperature_max_c')}°C）",
+                  f"- 磨损: {d.get('wear_percent')}%",
+                  f"- 通电时间: {d.get('power_on_hours')} 小时，"
+                  f"启停次数: {d.get('start_stop_cycles')}",
+                  f"- 读错误: {d.get('read_errors_total')}（不可纠正 "
+                  f"{d.get('read_errors_uncorrected')}），写错误: "
+                  f"{d.get('write_errors_total')}（不可纠正 "
+                  f"{d.get('write_errors_uncorrected')}）",
+                  f"- 最大延迟 ms: 读 {d.get('read_latency_max_ms')} / "
+                  f"写 {d.get('write_latency_max_ms')} / "
+                  f"刷盘 {d.get('flush_latency_max_ms')}"]
+        lines += [f"- {n}" for n in d.get("notes", [])] + [""]
+    (out / "health.md").write_text("\n".join(lines), encoding="utf-8",
+                                   errors="replace")
+    for d in result.get("disks", []):
+        print(f"health {d.get('friendly_name')}: {d.get('verdict')} "
+              f"temp={d.get('temperature_c')}C wear={d.get('wear_percent')}% "
+              f"status={d.get('health_status')}")
+    if not result.get("disks"):
+        print("health: no disks reported", result.get("reason") or
+              result.get("error") or "")
+    return result
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("roots", nargs="+")
+    ap.add_argument("roots", nargs="*")
     ap.add_argument("--mode", choices=["quick", "deep", "full"], default="quick")
     ap.add_argument("--deep-min-mb", type=int, default=100)
+    ap.add_argument("--health", action="store_true",
+                    help="also (or only, if no roots) read drive health/SMART")
     ap.add_argument("--out-dir", required=True, help="Put this on D drive on node PC")
     a = ap.parse_args()
+    if a.health:
+        write_health(Path(a.out_dir))
+        if not a.roots:
+            return 0
+    if not a.roots:
+        ap.error("roots required unless --health is given")
     rows, dups, errors = scan(a.roots, a.mode, a.deep_min_mb)
     out = Path(a.out_dir); out.mkdir(parents=True, exist_ok=True)
     rows.sort(key=lambda r: -r["size"])
